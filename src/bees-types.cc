@@ -347,6 +347,18 @@ BeesRangePair::grow(shared_ptr<BeesContext> ctx, bool constrained)
 	Extent e_second = ew_second.current();
 	BEESTRACE("e_second " << e_second);
 
+	// Look up block addresses through extent maps that persist across loop
+	// iterations.  BeesBlockData::addr() does at least one TREE_SEARCH_V2 for
+	// every block, which dominates the CPU cost of growing long ranges.
+	// If the file is modified while we hold the map, the addresses may be stale.
+	// That can only cause a bad choice of range: the kernel compares the data
+	// before deduping it.
+	BtrfsExtentWalker ew_first(first.fd());
+	const auto get_first_addr = [&](off_t const pos) -> BeesAddress {
+		ew_first.seek(pos);
+		return BeesAddress(ew_first.current(), pos);
+	};
+
 	// Preread entire extent
 	bees_readahead_pair(second.fd(), e_second.begin(), e_second.size(),
 			    first.fd(), e_second.begin() + first.begin() - second.begin(), e_second.size());
@@ -416,13 +428,16 @@ BeesRangePair::grow(shared_ptr<BeesContext> ctx, bool constrained)
 		}
 
 		// Physical blocks must be distinct
+		// The new second block is always inside e_second
+		first_bbd.addr(get_first_addr(first_bbd.begin()));
+		second_bbd.addr(BeesAddress(e_second, second_bbd.begin()));
 		if (first_bbd.addr().get_physical_or_zero() == second_bbd.addr().get_physical_or_zero()) {
 			BEESCOUNT(pairbackward_same);
 			break;
 		}
 
 		// Source block cannot be zero in a non-compressed non-magic extent
-		BeesAddress first_addr(first.fd(), new_first.begin());
+		const BeesAddress first_addr = first_bbd.addr();
 		if (first_bbd.is_data_zero() && !first_addr.is_magic() && !first_addr.is_compressed()) {
 			BEESCOUNT(pairbackward_zero);
 			break;
@@ -455,6 +470,8 @@ BeesRangePair::grow(shared_ptr<BeesContext> ctx, bool constrained)
 	// Look forward
 	BEESTRACE("grow_forward " << *this);
 	Timer grow_forward_timer;
+	// The beginning of the first range does not move while growing forward
+	const BeesAddress first_addr = get_first_addr(first.begin());
 	while (first.size() < BLOCK_SIZE_MAX_EXTENT) {
 		if (second.end() >= e_second.end()) {
 			if (constrained) {
@@ -517,13 +534,15 @@ BeesRangePair::grow(shared_ptr<BeesContext> ctx, bool constrained)
 		}
 
 		// Physical blocks must be distinct
+		// The new second block is always inside e_second
+		first_bbd.addr(get_first_addr(first_bbd.begin()));
+		second_bbd.addr(BeesAddress(e_second, second_bbd.begin()));
 		if (first_bbd.addr().get_physical_or_zero() == second_bbd.addr().get_physical_or_zero()) {
 			BEESCOUNT(pairforward_same);
 			break;
 		}
 
 		// Source block cannot be zero in a non-compressed non-magic extent
-		BeesAddress first_addr(first.fd(), new_first.begin());
 		if (first_bbd.is_data_zero() && !first_addr.is_magic() && !first_addr.is_compressed()) {
 			BEESCOUNT(pairforward_zero);
 			break;
