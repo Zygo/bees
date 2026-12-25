@@ -1,5 +1,6 @@
 PROGRAMS = \
 	chatter \
+	cli \
 	crc64 \
 	fd \
 	limits \

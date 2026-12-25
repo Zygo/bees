@@ -839,6 +839,15 @@ bees_main(int argc, char *argv[])
 		if (-1 == c) {
 			break;
 		}
+		if ('?' == c || ':' == c) {
+			// Invalid option. getopt_long has already printed the reason.
+			// This is a fatal usage error at every log level: do not fall
+			// through to the help path below, which exits with success,
+			// and do not look up '?' in option_vals, which throws when
+			// debug logging is enabled.
+			do_cmd_help(argv);
+			return EXIT_FAILURE;
+		}
 
 		// getopt_long should have weeded out any invalid options,
 		// so we can go ahead and throw here
